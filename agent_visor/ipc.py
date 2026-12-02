@@ -104,7 +104,7 @@ def ensure_running():
         # A timeout is not proof that the old window exited. Never steal its socket.
         with server_lock():
             pass
-        if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+        if sys.platform != "darwin" and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
             raise RuntimeError("No graphical session. Run visor on your local desktop.")
         logdir = data_dir()
         logdir.mkdir(parents=True, exist_ok=True, mode=0o700)

@@ -80,7 +80,7 @@ def main():
     args = parser.parse_args()
     try:
         interpreter = str(Path(args.python).expanduser().absolute())
-        install(args.home, interpreter, not args.no_desktop)
+        install(args.home, interpreter, not args.no_desktop and sys.platform != "darwin")
         fix_tk(interpreter, args.fix_tk)
     except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
         print(f"Install: {exc}", file=sys.stderr)

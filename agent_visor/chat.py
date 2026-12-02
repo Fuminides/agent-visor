@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
+import sys
 import uuid
 
 from PIL import Image, ImageDraw
@@ -69,9 +71,17 @@ def running(session_id):
             found = json.loads(path.read_text())
             if found.get("sessionId") != session_id:
                 continue
-            # Field 22 of /proc/<pid>/stat is when the process started: a recycled pid has another value.
-            started = Path(f"/proc/{found['pid']}/stat").read_text().rsplit(")", 1)[1].split()[19]
-        except (OSError, ValueError, KeyError, IndexError, AttributeError):
+            # When the process started tells a recycled pid apart: field 22 of /proc/<pid>/stat on Linux,
+            # the date `ps` prints on macOS. Claude Code records the same value as procStart.
+            if sys.platform == "darwin":
+                started = " ".join(subprocess.run(["ps", "-o", "lstart=", "-p", str(int(found["pid"]))], capture_output=True,
+                                                  text=True, timeout=5, env={**os.environ, "LC_ALL": "C"}).stdout.split())
+                if not started:
+                    continue
+                found["procStart"] = " ".join(str(found.get("procStart", started)).split())
+            else:
+                started = Path(f"/proc/{found['pid']}/stat").read_text().rsplit(")", 1)[1].split()[19]
+        except (OSError, ValueError, KeyError, IndexError, AttributeError, subprocess.TimeoutExpired):
             continue
         if started == str(found.get("procStart", started)):
             return found

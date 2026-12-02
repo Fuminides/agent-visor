@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import socket
 import struct
+import sys
 import tempfile
 import threading
 import unittest
@@ -278,6 +279,8 @@ class CodexTests(unittest.TestCase):
             self.assertEqual(store.messages(fork["id"])[0]["text"], "A figure question")
 
 
+# macOS has no virtual screen: these windows would open on the desktop, so they run only when asked to.
+@unittest.skipIf(sys.platform == "darwin" and not os.environ.get("VISOR_TEST_ON_DESKTOP"), "Would open windows on the desktop")
 class CodexDesktopTests(unittest.TestCase):
     def test_panel_sends_to_origin_shows_reply_and_reconnects_without_new_thread(self):
         import time

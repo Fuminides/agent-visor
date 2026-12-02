@@ -15,6 +15,7 @@ import shutil
 import socketserver
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -87,7 +88,9 @@ def use_theme(name):
 
 
 use_theme("sand")
-SERIFS = ("Source Serif 4", "Source Serif Pro", "Noto Serif", "Bitstream Charter", "DejaVu Serif")
+SANS = ("Inter", "DejaVu Sans", "Helvetica Neue")
+SERIFS = ("Source Serif 4", "Source Serif Pro", "Noto Serif", "Bitstream Charter", "DejaVu Serif", "Charter", "Georgia")
+MONOS = ("DejaVu Sans Mono", "Menlo")
 # With the question panel open the window needs room for sidebar, panel and a usable figure.
 CHAT_MIN_WINDOW = 1080
 SIDEBAR = 272
@@ -172,13 +175,43 @@ def decades(low, high):
     return [10.0 ** power for power in range(first, last + step, step)]
 
 
+def notifier():
+    """The command that shows desktop notifications here, or None."""
+    return shutil.which("osascript" if sys.platform == "darwin" else "notify-send")
+
+
 def notify(title, text):
     """A desktop notification; nothing happens where the desktop has none."""
+    if sys.platform == "darwin":  # the texts travel as arguments, so nothing in them is read as AppleScript
+        command = ["osascript", "-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)",
+                   "-e", "end run", title, text]
+    else:
+        command = ["notify-send", "-a", "Visor", title, text]
     try:
-        subprocess.run(["notify-send", "-a", "Visor", title, text], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, timeout=5)
     except (OSError, subprocess.TimeoutExpired):
         pass
+
+
+class LabelButton(tk.Label):
+    """A button for macOS, whose native button draws its own grey face and ignores the colours given to it:
+    a label that answers to the click, to Space and to Enter."""
+
+    def __init__(self, parent, command=None, **options):
+        super().__init__(parent, takefocus=1, **options)
+        self.action = command
+        self.bind("<ButtonRelease-1>", self.release)
+        self.bind("<space>", lambda event: self.invoke())
+        self.bind("<Return>", lambda event: self.invoke())
+
+    def release(self, event):
+        if 0 <= event.x < self.winfo_width() and 0 <= event.y < self.winfo_height():
+            self.invoke()
+
+    def invoke(self):
+        if self.action and str(self.cget("state")) != "disabled":
+            return self.action()
 
 
 def ticks(low, high):
@@ -211,7 +244,14 @@ class Visor:
         self.archive_open = False
         self.hover = None
         families = set(tkfont.families(root))
-        self.sans = "Inter" if "Inter" in families else "DejaVu Sans"
+        self.sans = next((name for name in SANS if name in families), "DejaVu Sans")
+        self.mono = next((name for name in MONOS if name in families), "DejaVu Sans Mono")
+        self.aqua = root.tk.call("tk", "windowingsystem") == "aqua"
+        self.Button = LabelButton if self.aqua else tk.Button
+        if self.aqua:
+            # macOS draws a point as one pixel (72 dpi) and doubles everything itself on Retina screens. Sizes
+            # here are thought at 96 dpi, so text takes that scale to keep its proportion to the layout.
+            root.tk.call("tk", "scaling", 96 / 72)
         self.serif = next((name for name in SERIFS if name in families), self.sans)
         self.fit = True
         self.scale = 1.0
@@ -343,7 +383,7 @@ class Visor:
         """A rounded button. Tk only draws rectangles, so the shape is an image behind the text."""
         around = parent.cget("bg")
         # A 2 px ring in the parent's colour, which turns visible when the button has keyboard focus.
-        button = tk.Button(parent, text=text, command=command, compound="center", relief="flat", bd=0, padx=0, pady=0,
+        button = self.Button(parent, text=text, command=command, compound="center", relief="flat", bd=0, padx=0, pady=0,
                            bg=around, activebackground=around, highlightthickness=2, highlightbackground=around,
                            highlightcolor=ring(parent), cursor="hand2", font=(self.sans, size))
         button.look = (size, padx, pady, icon)
@@ -449,7 +489,7 @@ class Visor:
         self._label(sidebar, self.t("project"), fg=MUTED, size=8, weight="bold").pack(anchor="w", padx=20, pady=(18, 8))
         picker = tk.Frame(sidebar, bg=CARD)
         picker.pack(fill="x", padx=12)
-        self.session_button = tk.Button(picker, command=self.toggle_browser, bg=CARD, fg=INK, activebackground=CARD,
+        self.session_button = self.Button(picker, command=self.toggle_browser, bg=CARD, fg=INK, activebackground=CARD,
                                         activeforeground=INK, disabledforeground=MUTED, relief="flat", bd=0, anchor="w",
                                         highlightthickness=2, highlightbackground=CARD, highlightcolor=INK,
                                         cursor="hand2", font=(self.sans, 10, "bold"), padx=9, pady=5)
@@ -505,9 +545,14 @@ class Visor:
         self.canvas.bind("<ButtonPress-1>", self.pan_start)
         self.canvas.bind("<B1-Motion>", self.pan_move)
         self.canvas.bind("<Double-Button-1>", lambda event: self.set_fit())
-        self.canvas.bind("<Button-3>", self.mark)
-        self.canvas.bind("<B3-Motion>", self.mark_drag)
-        self.canvas.bind("<ButtonRelease-3>", self.mark_end)
+        right = 2 if self.aqua and tk.TkVersion < 9 else 3  # Tk 8 on macOS numbers the right button 2
+        self.canvas.bind(f"<Button-{right}>", self.mark)
+        self.canvas.bind(f"<B{right}-Motion>", self.mark_drag)
+        self.canvas.bind(f"<ButtonRelease-{right}>", self.mark_end)
+        if self.aqua:  # a one-button mouse or a trackpad without secondary click
+            self.canvas.bind("<Control-Button-1>", self.mark)
+            self.canvas.bind("<Control-B1-Motion>", self.mark_drag)
+            self.canvas.bind("<Control-ButtonRelease-1>", self.mark_end)
         controls = tk.Frame(main, bg=BG)
         self.slide_bar = tk.Frame(controls, bg=BG)
         # The bottom row must fit beside the question panel at the narrowest window: compact buttons, labels sized to text.
@@ -558,6 +603,7 @@ class Visor:
         canvas.bind_class(canvas.rows, "<Enter>", lambda event: self.hover_row(row(event)))
         canvas.bind_class(canvas.rows, "<Button-4>", lambda event: canvas.yview_scroll(-3, "units"))
         canvas.bind_class(canvas.rows, "<Button-5>", lambda event: canvas.yview_scroll(3, "units"))
+        canvas.bind_class(canvas.rows, "<MouseWheel>", lambda event: canvas.yview_scroll(-3 if event.delta > 0 else 3, "units"))
         return canvas, frame
 
     def _row(self, canvas, frame, image, title, meta, command, selected=False, indent=0, tags="", tags_fg=None):
@@ -772,7 +818,7 @@ class Visor:
         self.point_bar = tk.Frame(bottom, bg=PANEL)
         self.point_label = self._label(self.point_bar, "", fg=ACCENT_TEXT, size=8, anchor="w")
         self.point_label.pack(side="left")
-        tk.Button(self.point_bar, text=self.t("remove"), command=self.clear_point, bg=PANEL, fg=MUTED, activebackground=PANEL,
+        self.Button(self.point_bar, text=self.t("remove"), command=self.clear_point, bg=PANEL, fg=MUTED, activebackground=PANEL,
                   activeforeground=INK, relief="flat", bd=0, highlightthickness=2, highlightbackground=PANEL,
                   highlightcolor=INK, cursor="hand2",
                   font=(self.sans, 8, "underline")).pack(side="right")
@@ -804,7 +850,7 @@ class Visor:
         self.chat_log.tag_configure("error", foreground=ERROR)
         self.chat_log.tag_configure("note", foreground=MUTED, font=(self.sans, 9, "italic"))
         self.chat_log.tag_configure("bold", font=(self.sans, 10, "bold"))
-        self.chat_log.tag_configure("code", font=("DejaVu Sans Mono", 9))
+        self.chat_log.tag_configure("code", font=(self.mono, 9))
 
     def ring_composer(self, color):
         outer, inner = self.composer_corners
@@ -1087,7 +1133,7 @@ class Visor:
         width, height = canvas.winfo_width(), canvas.winfo_height()
         if is_run(self.current):
             self.zoom_bar.pack_forget()
-            if shutil.which("notify-send") and not self.run_bar.winfo_manager():
+            if notifier() and not self.run_bar.winfo_manager():
                 self.run_bar.pack(side="right")
             self.draw_run()
             return

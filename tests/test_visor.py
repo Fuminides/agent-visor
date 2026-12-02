@@ -30,6 +30,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def graphical():
+    # macOS has no virtual screen: the window tests would open on the desktop, so they run only when asked to.
+    if sys.platform == "darwin" and not os.environ.get("VISOR_TEST_ON_DESKTOP"):
+        return False
     try:
         import tkinter as tk
         root = tk.Tk()
@@ -184,7 +187,7 @@ class StorageTests(unittest.TestCase):
         collapsed = self.store.history("talk", collapse=True)
         self.assertEqual([(i["deck"], i["page"]) for i in collapsed], [(None, None), (deck, 1)])
         self.assertEqual(len(self.store.history("talk")), 4)
-        self.assertEqual(self.store.latest_for_source("talk", str(pdf)), deck)
+        self.assertEqual(self.store.latest_for_source("talk", str(pdf.resolve())), deck)
 
     def test_deck_flag_joins_images_under_first_title(self):
         other = self.directory / "second.png"
@@ -324,7 +327,7 @@ class StorageTests(unittest.TestCase):
 class MirrorTests(unittest.TestCase):
     def test_feed_carries_figures_presentations_and_runs_to_another_store(self):
         with tempfile.TemporaryDirectory(prefix="av-mirror-") as directory:
-            directory = Path(directory)
+            directory = Path(directory).resolve()  # the temporary folder of macOS is behind a link
             there, here = Store(directory / "there"), Store(directory / "here")
             plot, slide = directory / "plot.png", directory / "slide.png"
             Image.new("RGB", (300, 200), "green").save(plot)
@@ -700,7 +703,11 @@ class ChatTests(unittest.TestCase):
 
     def test_a_session_counts_as_open_only_while_its_process_lives(self):
         sid = "31cde43d-3856-47e7-990f-9d87748f1e6d"
-        started = Path("/proc/self/stat").read_text().rsplit(")", 1)[1].split()[19]
+        if sys.platform == "darwin":
+            started = subprocess.run(["ps", "-o", "lstart=", "-p", str(os.getpid())], capture_output=True, text=True,
+                                     env={**os.environ, "LC_ALL": "C"}).stdout.strip()
+        else:
+            started = Path("/proc/self/stat").read_text().rsplit(")", 1)[1].split()[19]
         with tempfile.TemporaryDirectory(prefix="av-chat-") as directory:
             sessions = Path(directory) / "sessions"
             sessions.mkdir()
